@@ -1,4 +1,4 @@
-# 30-Day Challenge
+# Momentum 30
 
 A minimal iPhone-friendly challenge calendar. Tap any of the 30 days to mark it complete or undo it. Progress is stored locally on the current device; reset starts a new challenge. No accounts, backend or dependencies.
 
