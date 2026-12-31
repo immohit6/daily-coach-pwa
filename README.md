@@ -1,6 +1,6 @@
 # Evolution 2.0
 
-A personal monthly execution planner and flexible challenge calendar. Set up to three monthly goals and define measurable outcomes, add weekly milestones, and track up to three daily priorities. Choose 7, 15, 30 or 45 challenge days (or a custom length in Settings). Tap challenge days to mark them complete or undo them. Challenge progress is independent from the planner. Shortening the challenge hides later days without deleting progress.
+A personal monthly execution planner and flexible challenge calendar. Set monthly goals (three starter slots, with a + Add goal button for more) and define measurable outcomes, add weekly milestones, and track up to three daily priorities. Choose 7, 15, 30 or 45 challenge days (or a custom length in Settings). Tap challenge days to mark them complete or undo them. Challenge progress is independent from the planner. Shortening the challenge hides later days without deleting progress.
 
 The previous annual dashboard is available in Settings as an archive. Existing challenge progress, reminder settings and private notification key remain on the device under their original storage keys. The new planner stores month, week and daily entries separately in local storage. No cloud sync; changing browsers/devices or clearing site data may lose locally saved progress.
 

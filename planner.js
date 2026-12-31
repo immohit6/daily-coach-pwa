@@ -46,8 +46,10 @@ function monthData(d) {
 }
 function weekData(d) {
   const m = monthData(d), key = dateKey(weekRange(d).start);
-  if (!m.weeks[key]) m.weeks[key] = {milestones:Array.from({length:3},blankMilestone),review:""};
-  return m.weeks[key];
+  if (!m.weeks[key]) m.weeks[key] = {milestones:Array.from({length:m.goals.length},blankMilestone),review:""};
+  const week = m.weeks[key];
+  while (week.milestones.length < m.goals.length) week.milestones.push(blankMilestone());
+  return week;
 }
 function dayData(d) {
   const key = dateKey(d);
@@ -124,7 +126,7 @@ function render() {
     renderWeek();
   } else {
     title.textContent=fmt(selected,{month:"long",year:"numeric"});
-    sub.textContent="Three goals. One month.";
+    sub.textContent="Set measurable monthly outcomes.";
     renderMonth();
   }
 }
@@ -141,9 +143,17 @@ function renderMonth() {
     const c=card(), top=el("div","goal-top");
     const done=check("Achieved",g.done,!g.title.trim(),v=>{g.done=v;refresh();});
     top.append(el("h3","","Goal "+(i+1)),done.row);c.append(top);
-    field(c,{id:"goal-title-"+i,label:"Goal",value:g.title,placeholder:categories[i],onInput:v=>{g.title=v;if(!v.trim()){g.done=false;done.input.checked=false;}done.input.disabled=!v.trim();refresh();}});
+    field(c,{id:"goal-title-"+i,label:"Goal",value:g.title,placeholder:categories[i]||"Enter your goal",onInput:v=>{g.title=v;if(!v.trim()){g.done=false;done.input.checked=false;}done.input.disabled=!v.trim();refresh();}});
     field(c,{id:"goal-outcome-"+i,label:"How will I know it’s done?",value:g.outcome,placeholder:"Define a measurable result",onInput:v=>g.outcome=v});
   });
+  const addGoal=action(content,"+ Add goal",()=>{
+    const index=m.goals.length;
+    m.goals.push(blankGoal());
+    save();
+    render();
+    byId("goal-title-"+index)?.focus();
+  });
+  addGoal.classList.add("add-goal");
   const controls=el("div","evo-card");
   controls.append(el("p","muted","Next, decide what you can realistically achieve this week for each goal."));
   const btn=action(controls,"Plan this week",()=>show("week"),true);btn.style.marginTop="12px";content.append(controls);
