@@ -5,8 +5,8 @@ const byId = id => document.getElementById(id);
 const content = byId("planner-content");
 const tabs = [...document.querySelectorAll("[data-tab]")];
 const categories = ["Health & fitness", "Financial freedom", "Marriage & family"];
-const blankGoal = () => ({title:"",outcome:"",done:false});
-const blankMilestone = () => ({title:"",done:false});
+const blankGoal = () => ({title:"",outcome:"",deadline:"",done:false});
+const blankMilestone = () => ({title:"",deadline:"",done:false});
 const blankTask = () => ({title:"",goal:"",done:false});
 let data = {months:{},days:{}};
 let storageBlocked = false;
@@ -51,10 +51,39 @@ function weekData(d) {
   while (week.milestones.length < m.goals.length) week.milestones.push(blankMilestone());
   return week;
 }
+const DAY_MODES = {work:{label:"Workday",minutes:45},off:{label:"Day off",minutes:180},rest:{label:"Rest day",minutes:15}};
 function dayData(d) {
   const key = dateKey(d);
   if (!data.days[key]) data.days[key] = {tasks:Array.from({length:3},blankTask),review:""};
-  return data.days[key];
+  const day=data.days[key];
+  if(!Object.hasOwn(DAY_MODES,day.mode))day.mode="work";
+  if(!Number.isInteger(day.focusBudget)||day.focusBudget<0||day.focusBudget>720)day.focusBudget=DAY_MODES[day.mode].minutes;
+  return day;
+}
+function validDate(key) {
+  return typeof key==="string" && /^\d{4}-\d{2}-\d{2}$/.test(key) && dateKey(fromKey(key))===key;
+}
+function dueDate(goal,milestone,d) {
+  const goalDue=validDate(goal.deadline)?goal.deadline:dateKey(lastOfMonth(d));
+  const weeklyDue=validDate(milestone?.deadline)?milestone.deadline:dateKey(weekRange(d).end);
+  return milestone?.title.trim()?(goalDue<weeklyDue?goalDue:weeklyDue):goalDue;
+}
+function dueLabel(due,reference) {
+  const ref=dateKey(reference);
+  return due<ref?"Overdue · "+fmt(fromKey(due),{day:"numeric",month:"short"}):due===ref?"Due today":"Due "+fmt(fromKey(due),{day:"numeric",month:"short"});
+}
+function suggest(m,w,d,day) {
+  const limit=d.focusBudget===0?0:d.mode==="rest"||d.focusBudget<=30?1:d.mode==="work"||d.focusBudget<=90?2:3;
+  const free=d.tasks.filter(t=>!t.title.trim()).length;
+  const remaining=Math.max(0,limit-(d.tasks.length-free));
+  return m.goals.flatMap((g,i)=>{
+    const x=w.milestones[i];
+    if(!g.title.trim()||g.done||(x?.done&&x.title.trim()))return [];
+    const hasMilestone=!!x?.title.trim();
+    const title=hasMilestone?x.title.trim():"Plan a next step for "+g.title.trim();
+    if(d.tasks.some(t=>t.title.trim()&&(t.goal===String(i)||t.title.trim().toLowerCase()===title.toLowerCase())))return [];
+    return [{title:title.slice(0,220),goal:String(i),goalTitle:g.title,due:dueDate(g,x,day),hasMilestone}];
+  }).sort((a,b)=>a.due.localeCompare(b.due)||Number(b.hasMilestone)-Number(a.hasMilestone)||Number(a.goal)-Number(b.goal)).slice(0,Math.min(remaining,free));
 }
 function el(tag,cls,text) {
   const n = document.createElement(tag);
@@ -73,6 +102,16 @@ function field(parent,{id,label,value,placeholder,area=false,onInput}) {
   n.id=id; n.value=value||""; n.placeholder=placeholder||""; n.maxLength=area?1500:220;
   n.addEventListener("input",()=>{onInput(n.value);save();});
   parent.append(n); return n;
+}
+function deadlineField(parent,{id,label,obj,start,end}) {
+  parent.append(labelFor(label,id));
+  const n=el("input","field-input");n.type="date";n.id=id;
+  n.min=dateKey(start);n.max=dateKey(end);n.value=validDate(obj.deadline)?obj.deadline:"";
+  n.addEventListener("change",()=>{
+    if(n.value!==""&&(!validDate(n.value)||n.value<n.min||n.value>n.max)){n.value=obj.deadline||"";return;}
+    obj.deadline=n.value;save();
+  });
+  parent.append(n);return n;
 }
 function action(parent,label,fn,primary=false) {
   const b=el("button","evo-btn"+(primary?" primary":""),label); b.type="button"; b.addEventListener("click",fn); parent.append(b); return b;
@@ -94,7 +133,7 @@ function review(label,placeholder,obj,id) {
   const c=card();
   field(c,{id,label,value:obj.review,placeholder,area:true,onInput:v=>obj.review=v});
 }
-let selected=localToday(), currentTab="today";
+let selected=localToday(), currentTab="calendar";
 function show(tab) {
   currentTab = tab;
   tabs.forEach(b=>b.setAttribute("aria-selected",String(b.dataset.tab===tab)));
@@ -145,6 +184,7 @@ function renderMonth() {
     top.append(el("h3","","Goal "+(i+1)),done.row);c.append(top);
     field(c,{id:"goal-title-"+i,label:"Goal",value:g.title,placeholder:categories[i]||"Enter your goal",onInput:v=>{g.title=v;if(!v.trim()){g.done=false;done.input.checked=false;}done.input.disabled=!v.trim();refresh();}});
     field(c,{id:"goal-outcome-"+i,label:"How will I know it’s done?",value:g.outcome,placeholder:"Define a measurable result",onInput:v=>g.outcome=v});
+    deadlineField(c,{id:"goal-deadline-"+i,label:"Target date (optional; month end by default)",obj:g,start:firstOfMonth(selected),end:lastOfMonth(selected)});
   });
   const addGoal=action(content,"+ Add goal",()=>{
     const index=m.goals.length;
@@ -162,14 +202,17 @@ function renderMonth() {
 }
 function renderWeek() {
   const m=monthData(selected), w=weekData(selected), s=summary();
+  let updatePerformance=()=>{};
   s.h.textContent="Weekly progress";
   function refresh(){
     const milestones=w.milestones.filter((x,i)=>m.goals[i].title.trim()&&x.title.trim());
     const n=milestones.filter(x=>x.done).length;
     s.count.textContent=n+" / "+milestones.length+" complete";
-    const next=milestones.find(x=>!x.done);
+    const next=w.milestones.map((x,i)=>({x,g:m.goals[i]})).filter(({x,g})=>g?.title.trim()&&x.title.trim()&&!x.done).sort((a,b)=>dueDate(a.g,a.x,selected).localeCompare(dueDate(b.g,b.x,selected)))[0]?.x;
     s.detail.textContent=next?"Next: "+next.title:milestones.length?"All planned milestones checked off. Review before moving forward.":"Choose one concrete result for each active monthly goal.";
+    updatePerformance();
   }
+  updatePerformance=renderWeekPerformance(m,w);
   if(!m.goals.some(g=>g.title.trim())) {
     const c=card("Set your monthly goals first");
     c.append(el("p","muted","Your weekly milestones will be linked to your monthly goals."));
@@ -182,10 +225,96 @@ function renderWeek() {
     top.append(el("h3","",g.title),done.row);c.append(top);
     if(g.outcome.trim())c.append(el("p","muted","Monthly result: "+g.outcome));
     field(c,{id:"milestone-"+i,label:"This week's outcome",value:x.title,placeholder:"What can I finish this week?",onInput:v=>{x.title=v;if(!v.trim()){x.done=false;done.input.checked=false;}done.input.disabled=!v.trim();refresh();}});
+    const range=weekRange(selected);
+    const dateInput=deadlineField(c,{id:"milestone-deadline-"+i,label:"Due date (optional; week end by default)",obj:x,start:range.start,end:range.end});
+    dateInput.addEventListener("change",refresh);
   });
   review("Weekly review (optional)","What was completed? What needs to change?",w,"week-review");
   refresh();
 }
+function renderWeekPerformance(m,w) {
+  const range=weekRange(selected), days=[];
+  for(let day=range.start;day<=range.end;day=addDays(day,1)) {
+    const entry=data.days[dateKey(day)];if(entry)days.push(entry);
+  }
+  const tasks=days.flatMap(d=>d.tasks).filter(t=>t.title.trim());
+  const focus=days.reduce((n,d)=>n+(Number.isFinite(d.focusMinutes)?d.focusMinutes:0),0);
+  const sessions=days.reduce((n,d)=>n+(Number.isFinite(d.focusSessions)?d.focusSessions:0),0);
+  const logged=days.filter(d=>d.tasks.some(t=>t.title.trim())||(d.review||"").trim()||d.focusSessions>0).length;
+  const c=card("Weekly performance");
+  const metrics=el("div","evo-metrics");
+  const stat=(value,label)=>{const b=el("div","evo-stat");b.append(el("strong","",value),el("span","",label));metrics.append(b);};
+  stat(tasks.filter(t=>t.done).length+"/"+tasks.length,"Daily priorities");
+  stat(String(logged),"Days logged");
+  stat(focus+" min",sessions+" focus session"+(sessions===1?"":"s"));
+  c.append(metrics);
+  const note=el("p","evo-hint");c.append(note);
+  const update=()=>{
+    const today=dateKey(localToday());
+    const missed=w.milestones.filter((x,i)=>m.goals[i]?.title.trim()&&!m.goals[i].done&&x.title.trim()&&!x.done&&dueDate(m.goals[i],x,selected)<today).length;
+    const unfinished=tasks.filter(t=>!t.done).length;
+    note.textContent=missed?missed+" overdue milestone"+(missed===1?"":"s")+". Decide what to finish or revise first.":unfinished?unfinished+" daily priorit"+(unfinished===1?"y remains":"ies remain")+" incomplete. Review what is still important.":tasks.length?"All recorded daily priorities completed. Review your outcomes before planning ahead.":"Log daily actions to see your weekly progress.";
+  };
+  update();
+  return update;
+}
+
+const TIMER_PRESETS=[15,25,50,90];
+const newTimer=(minutes=25)=>({minutes,status:"idle",remainingMs:minutes*60000,endAt:0,sessionDate:""});
+let timer=data.focusTimer;
+if(!timer||!TIMER_PRESETS.includes(timer.minutes)||!["idle","running","paused","complete"].includes(timer.status)||!Number.isFinite(timer.remainingMs)||timer.remainingMs<0||timer.remainingMs>timer.minutes*60000||!Number.isFinite(timer.endAt)||(timer.status!=="idle"&&!validDate(timer.sessionDate))||(timer.status==="running"&&timer.endAt<=0))timer=newTimer();
+function saveTimer(){data.focusTimer=timer;save();}
+function currentRemaining(){
+  return timer.status==="running"?Math.max(0,timer.endAt-Date.now()):Math.max(0,timer.remainingMs);
+}
+function tickTimer(){
+  if(timer.status==="running"&&currentRemaining()===0){
+    const day=dayData(fromKey(timer.sessionDate));
+    day.focusSessions=(Number(day.focusSessions)||0)+1;day.focusMinutes=(Number(day.focusMinutes)||0)+timer.minutes;
+    timer.status="complete";timer.endAt=0;timer.remainingMs=0;saveTimer();
+  }
+  refreshTimerUI();
+}
+function refreshTimerUI(){
+  const display=byId("focus-display");if(!display)return;
+  const seconds=Math.ceil(currentRemaining()/1000);
+  display.textContent=pad(Math.floor(seconds/60))+":"+pad(seconds%60);
+  const state=byId("focus-status"),start=byId("focus-start"),reset=byId("focus-reset");
+  if(state)state.textContent=timer.status==="running"?"Session in progress":timer.status==="paused"?"Paused":timer.status==="complete"?"Session completed · "+fmt(fromKey(timer.sessionDate),{day:"numeric",month:"short"}):"Ready to focus";
+  if(start)start.textContent=timer.status==="running"?"Pause":timer.status==="paused"?"Resume":timer.status==="complete"?"Start again":"Start";
+  if(reset)reset.disabled=timer.status==="idle";
+  document.querySelectorAll("[data-focus-minutes]").forEach(b=>{b.setAttribute("aria-pressed",String(Number(b.dataset.focusMinutes)===timer.minutes));b.disabled=timer.status==="running"||timer.status==="paused";});
+}
+function renderFocusTimer(){
+  const c=card("Focus timer");
+  const presets=el("div","focus-presets");
+  TIMER_PRESETS.forEach(minutes=>{
+    const b=action(presets,minutes+" min",()=>{timer=newTimer(minutes);saveTimer();refreshTimerUI();});
+    b.dataset.focusMinutes=String(minutes);
+  });
+  c.append(presets);
+  const display=el("div","focus-display");display.id="focus-display";
+  display.setAttribute("aria-label","Remaining focus time");
+  const status=el("p","muted focus-state");status.id="focus-status";
+  c.append(display,status);
+  const actions=el("div","focus-actions");
+  const start=action(actions,"Start",()=>{
+    tickTimer();
+    if(timer.status==="running"){
+      timer.remainingMs=currentRemaining();timer.status="paused";timer.endAt=0;
+    }else{
+      if(timer.status!=="paused"){timer.remainingMs=timer.minutes*60000;timer.sessionDate=dateKey(localToday());}
+      timer.status="running";timer.endAt=Date.now()+timer.remainingMs;
+    }
+    saveTimer();refreshTimerUI();
+  },true);start.id="focus-start";
+  const reset=action(actions,"Reset",()=>{
+    timer=newTimer(timer.minutes);saveTimer();refreshTimerUI();
+  });reset.id="focus-reset";
+  c.append(actions,el("p","evo-hint","Completed sessions count toward your weekly review. A closed app may not alert you when the timer ends; reopen it to update."));
+  tickTimer();
+}
+
 function renderDay() {
   const m=monthData(selected), w=weekData(selected), d=dayData(selected), s=summary();
   s.h.textContent="Today's priorities";
@@ -199,10 +328,44 @@ function renderDay() {
     const first=tasks.find(t=>!t.done);
     s.detail.textContent=first?"Focus next on: "+first.title:tasks.length?"Today's list is complete. Take a moment to review.":"Choose up to three meaningful actions for today.";
   }
-  const active=w.milestones.map((x,i)=>({x,g:m.goals[i]})).filter(({x,g})=>g.title.trim()&&x.title.trim()&&!x.done);
-  const guide=card("This week's focus");
-  if(active.length){active.forEach(({x,g})=>{const p=el("p","muted",g.title+": "+x.title);p.style.marginTop="6px";guide.append(p);});}
-  else guide.append(el("p","muted","Set a weekly milestone to guide your daily actions."));
+  const guide=card("Plan your day"), modes=el("div","evo-modes");
+  Object.entries(DAY_MODES).forEach(([mode,config])=>{
+    const b=action(modes,config.label,()=>{d.mode=mode;d.focusBudget=config.minutes;save();render();});
+    b.setAttribute("aria-pressed",String(d.mode===mode));
+  });
+  guide.append(modes);
+  const budgetRow=el("div","budget-row");
+  const budgetText=el("div");budgetText.append(labelFor("Available focus time (minutes)","focus-budget"));
+  const budget=el("input");budget.id="focus-budget";budget.type="number";budget.min="0";budget.max="720";budget.step="1";budget.value=String(d.focusBudget);
+  budget.addEventListener("change",()=>{
+    const n=Number(budget.value);if(!Number.isInteger(n)||n<0||n>720){budget.value=String(d.focusBudget);return;}
+    d.focusBudget=n;save();renderSuggestions();
+  });
+  budgetRow.append(budgetText,budget);guide.append(budgetRow);
+  const suggested=el("div","suggestion-list");guide.append(suggested);
+  function renderSuggestions(){
+    suggested.replaceChildren();
+    suggested.append(el("h3","","Suggested priorities"));
+    const items=suggest(m,w,d,selected);
+    if(items.length){
+      suggested.append(el("p","muted","Based on your unfinished goals, milestones and target dates. Add what is realistic."));
+      items.forEach(item=>{
+        const line=el("div","suggestion-row"), body=el("div","suggestion-body");
+        const label=el("strong","",item.title),meta=el("p","muted",item.goalTitle+" · "+dueLabel(item.due,selected));
+        body.append(label,meta);line.append(body);
+        const add=action(line,"+ Add",()=>{
+          const slot=d.tasks.find(t=>!t.title.trim());if(!slot)return;
+          slot.title=item.title;slot.goal=item.goal;slot.done=false;save();render();
+        });
+        add.setAttribute("aria-label","Add suggested priority: "+item.title);
+        suggested.append(line);
+      });
+    }else{
+      const allGoals=m.goals.some(g=>g.title.trim()&&!g.done);
+      suggested.append(el("p","muted",d.tasks.every(t=>t.title.trim())?"Daily list is full. Finish or edit an existing priority.":d.focusBudget===0?"No focus time planned for this day.":(d.tasks.filter(t=>t.title.trim()).length>=(d.mode==="rest"||d.focusBudget<=30?1:d.mode==="work"||d.focusBudget<=90?2:3))?"Suggested workload reached. You can still edit your priorities.":!allGoals?"Set a monthly goal to get relevant suggestions.":"No additional suggestions for your remaining goals. Review your weekly plan."));
+    }
+  }
+  renderSuggestions();
   const wb=action(guide,"View weekly plan",()=>show("week"));wb.style.marginTop="12px";
   const c=card("Daily action list");
   d.tasks.forEach((t,i)=>{
@@ -210,18 +373,21 @@ function renderDay() {
     checkbox.type="checkbox";checkbox.checked=!!t.done;checkbox.disabled=!t.title.trim();checkbox.setAttribute("aria-label","Complete priority "+(i+1));
     input.type="text";input.placeholder="Priority "+(i+1);input.value=t.title;input.maxLength=220;input.classList.toggle("completed",!!t.done);input.setAttribute("aria-label","Priority "+(i+1));
     checkbox.addEventListener("change",()=>{t.done=checkbox.checked;input.classList.toggle("completed",t.done);save();refresh();});
-    input.addEventListener("input",()=>{t.title=input.value;if(!t.title.trim()){t.done=false;checkbox.checked=false;input.classList.remove("completed");}checkbox.disabled=!t.title.trim();save();refresh();});
+    input.addEventListener("input",()=>{t.title=input.value;if(!t.title.trim()){t.done=false;checkbox.checked=false;input.classList.remove("completed");}checkbox.disabled=!t.title.trim();save();refresh();renderSuggestions();});
     const link=el("select");link.setAttribute("aria-label","Linked monthly goal for priority "+(i+1));
     const opt=el("option","","No linked goal");opt.value="";link.append(opt);
     m.goals.forEach((g,j)=>{if(g.title.trim()){const o=el("option","",g.title);o.value=String(j);link.append(o);}});
     if(t.goal!==""&&!m.goals[Number(t.goal)]?.title.trim()){const o=el("option","","Previous goal "+(Number(t.goal)+1));o.value=t.goal;link.append(o);}
-    link.value=t.goal;link.addEventListener("change",()=>{t.goal=link.value;save();});
+    link.value=t.goal;link.addEventListener("change",()=>{t.goal=link.value;save();renderSuggestions();});
     line.append(checkbox,input);row.append(line,link);c.append(row);
   });
+  if(dateKey(selected)===dateKey(localToday()))renderFocusTimer();
   review("Evening check-in (optional)","What went well, or what got in the way?",d,"day-review");
   const next=el("p","evo-hint","When you're ready, use the Calendar tab to mark your challenge day complete.");
   content.append(next);
   refresh();
 }
-show("today");
+const initialTab=new URLSearchParams(location.search||"").get("tab");
+show(["today","week","month","calendar"].includes(initialTab)?initialTab:"calendar");
+tickTimer();setInterval(tickTimer,1000);
 })();

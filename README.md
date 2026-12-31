@@ -1,6 +1,12 @@
 # Evolution 2.0
 
-A personal monthly execution planner and flexible challenge calendar. Set monthly goals (three starter slots, with a + Add goal button for more) and define measurable outcomes, add weekly milestones, and track up to three daily priorities. Choose 7, 15, 30 or 45 challenge days (or a custom length in Settings). Tap challenge days to mark them complete or undo them. Challenge progress is independent from the planner. Shortening the challenge hides later days without deleting progress.
+A personal monthly execution planner and flexible challenge calendar. Set monthly goals (three starter slots, with a + Add goal button for more) and define measurable outcomes, add weekly milestones, and track up to three daily priorities. Calendar is the first and default tab. Choose 7, 15, 30 or 45 challenge days (or a custom length in Settings). Tap challenge days to mark them complete or undo them. Challenge progress is independent from the planner. Shortening the challenge hides later days without deleting progress.
+
+## Smart productivity
+
+Choose Workday, Day off, or Rest day, and adjust the daily focus-time budget. The Today tab suggests unfinished weekly milestones and monthly-goal next steps, prioritising earlier deadlines, existing daily tasks, and available focus capacity. Add a suggestion to an empty daily priority slot; existing priorities are never overwritten. Suggestions are local rules, not a connected AI service. Monthly and weekly dates are optional and default to period end.
+
+The focus timer has 15, 25, 50 and 90 minute presets, start/pause/resume/reset, and logs completed sessions to weekly performance. The timer uses a saved finish time and resumes its correct countdown after reopening. It cannot guarantee an alert while the app is closed. Weekly performance summarises daily priorities, logged days, finished focus sessions and overdue milestones. Existing daily reminder schedules are retained; notification taps open Today.
 
 The previous annual dashboard is available in Settings as an archive. Existing challenge progress, reminder settings and private notification key remain on the device under their original storage keys. The new planner stores month, week and daily entries separately in local storage. No cloud sync; changing browsers/devices or clearing site data may lose locally saved progress.
 
