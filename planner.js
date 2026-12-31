@@ -170,7 +170,16 @@ function render() {
   }
 }
 function renderMonth() {
-  const m=monthData(selected), s=summary();
+  const m=monthData(selected);
+  const addGoal=action(content,"+ Add more goals",()=>{
+    const index=m.goals.length;
+    m.goals.push(blankGoal());
+    save();
+    render();
+    byId("goal-title-"+index)?.focus();
+  },true);
+  addGoal.classList.add("add-goal");
+  const s=summary();
   s.h.textContent="Monthly goals";
   function refresh(){
     const goals=m.goals.filter(g=>g.title.trim()), achieved=goals.filter(g=>g.done).length;
@@ -186,14 +195,6 @@ function renderMonth() {
     field(c,{id:"goal-outcome-"+i,label:"How will I know it’s done?",value:g.outcome,placeholder:"Define a measurable result",onInput:v=>g.outcome=v});
     deadlineField(c,{id:"goal-deadline-"+i,label:"Target date (optional; month end by default)",obj:g,start:firstOfMonth(selected),end:lastOfMonth(selected)});
   });
-  const addGoal=action(content,"+ Add goal",()=>{
-    const index=m.goals.length;
-    m.goals.push(blankGoal());
-    save();
-    render();
-    byId("goal-title-"+index)?.focus();
-  });
-  addGoal.classList.add("add-goal");
   const controls=el("div","evo-card");
   controls.append(el("p","muted","Next, decide what you can realistically achieve this week for each goal."));
   const btn=action(controls,"Plan this week",()=>show("week"),true);btn.style.marginTop="12px";content.append(controls);
