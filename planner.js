@@ -275,11 +275,47 @@ function timerText(){
   const seconds=Math.ceil(currentRemaining()/1000);
   return pad(Math.floor(seconds/60))+":"+pad(seconds%60);
 }
+const notificationSettings = () => typeof Notification !== "undefined" ? Notification.permission : "unsupported";
+let notificationHint="";
+function updateAlertUI(){
+  const note=byId("focus-alert-note"),enable=byId("focus-alert-enable");
+  const perm=notificationSettings();
+  if(enable){
+    enable.hidden=perm==="granted"||perm==="unsupported";
+    enable.disabled=perm==="denied";
+    enable.textContent=perm==="denied"?"Notifications blocked":"Enable finish notifications";
+  }
+  if(note)note.textContent=notificationHint||(perm==="granted"?"Finish notifications are enabled while Evolution is active.":perm==="denied"?"Allow Evolution notifications in your device settings.":perm==="unsupported"?"Install Evolution on your iPhone Home Screen to enable notifications.":"Allow notifications to receive a finish alert while Evolution is active.");
+}
+async function enableFinishAlert(){
+  try{
+    if(notificationSettings()==="default"){
+      const permission=await Notification.requestPermission();
+      notificationHint=permission==="granted"?"Finish notifications enabled.":"Notification permission was not granted.";
+    }
+  }catch{notificationHint="Could not enable notifications. Check your device settings.";}
+  updateAlertUI();
+}
+async function showFinishAlert(minutes,endAt){
+  if(notificationSettings()!=="granted"||!navigator.serviceWorker)return;
+  try{
+    const reg=await navigator.serviceWorker.getRegistration();
+    if(!reg||!reg.active)throw Error("App service worker is not ready.");
+    await reg.showNotification("Evolution 2.0 · Focus complete",{
+      body:minutes+" minutes done. Take a short break — you've earned it.",
+      icon:"./momentum-192.png",tag:"evolution-focus-"+endAt,data:{tab:"focus"}
+    });
+  }catch{notificationHint="Timer complete, but the notification could not be shown. Check your device settings.";updateAlertUI();}
+}
 function tickTimer(){
   if(timer.status==="running"&&currentRemaining()===0){
     const day=dayData(fromKey(timer.sessionDate));
     day.focusSessions=(Number(day.focusSessions)||0)+1;day.focusMinutes=(Number(day.focusMinutes)||0)+timer.minutes;
+    const endAt=timer.endAt;
+    const nativeRequested=timer.nativeRequested;
     timer.status="complete";timer.endAt=0;timer.remainingMs=0;saveTimer();
+    // Do not double-alert after an iPhone Clock handoff or send very stale alerts on reopening.
+    if(!nativeRequested&&Date.now()-endAt<=60000)void showFinishAlert(timer.minutes,endAt);
   }
   refreshTimerUI();
 }
@@ -367,6 +403,11 @@ function renderFocusTimer(){
   const stats=el("div","focus-stats");
   const stat=(id,label)=>{const b=el("div","focus-stat"),v=el("strong");v.id=id;b.append(v,el("span","",label));stats.append(b);};
   stat("focus-sessions-today","Sessions today");stat("focus-minutes-today","Focus time today");c.append(stats);
+  const alerts=card("Finish notification");
+  const alertNote=el("p","evo-hint");alertNote.id="focus-alert-note";alerts.append(alertNote);
+  const enable=action(alerts,"Enable finish notifications",enableFinishAlert,true);enable.id="focus-alert-enable";enable.classList.add("focus-native-btn");
+  alerts.append(el("p","evo-hint","For an alert with the screen locked or the app closed, use the iPhone Clock option below."));
+  updateAlertUI();
   const iphone=card("iPhone Clock alert");
   const native=action(iphone,"Start with iPhone Clock",openNativeTimer,true);native.id="focus-native";native.classList.add("focus-native-btn");
   const note=el("p","evo-hint");note.id="focus-native-note";iphone.append(note);
@@ -374,7 +415,7 @@ function renderFocusTimer(){
   const steps=el("ol");
   ["Open the Shortcuts app on your iPhone and tap + to create a shortcut.","Add the Clock action Start Timer.","Tap or hold its duration number and choose Shortcut Input.","Set the duration unit to seconds.","Rename the shortcut exactly Evolution Focus Timer, then tap Done.","Return here and tap Start with iPhone Clock. Allow the handoff if iOS asks."].forEach(s=>steps.append(el("li","",s)));
   help.append(helpTitle,steps,el("p","evo-hint","The native Clock and Evolution timers run separately. Evolution cannot detect, pause or cancel the Clock timer. Use Clock itself for its controls."));
-  iphone.append(help);iphone.append(el("p","evo-hint","If you use only the app timer, reopen Evolution to see completion; a closed web app may not send an alert."));
+  iphone.append(help);
   tickTimer();
 }
 function renderTimerPreview(){

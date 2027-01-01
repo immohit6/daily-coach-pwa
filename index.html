@@ -138,4 +138,4 @@ $("test-push").addEventListener("click",async()=>{if(busy||!pushEnabled||!pushKe
 
 $("quick-days").addEventListener("click",e=>{const b=e.target.closest("button[data-days]");if(!b)return;prefs.days=Number(b.dataset.days);save();build();render()});
 build();render();if("serviceWorker" in navigator&&location.protocol==="https:")navigator.serviceWorker.register("./sw.js").catch(()=>{});
-</script><script src="./planner.js?v=12"></script></body></html>
+</script><script src="./planner.js?v=13"></script></body></html>
