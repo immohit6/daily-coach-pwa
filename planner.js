@@ -153,6 +153,8 @@ byId("period-next").addEventListener("click",()=>move(1));
 byId("period-now").addEventListener("click",()=>{selected=localToday();render();});
 function render() {
   content.replaceChildren();
+  byId("period-bar").hidden=currentTab==="focus";
+  if(currentTab==="focus"){renderFocusTimer();return;}
   const title=byId("period-title"), sub=byId("period-subtitle");
   if(currentTab==="today") {
     title.textContent=fmt(selected,{weekday:"long",day:"numeric",month:"short"});
@@ -261,12 +263,17 @@ function renderWeekPerformance(m,w) {
 }
 
 const TIMER_PRESETS=[15,25,50,90];
-const newTimer=(minutes=25)=>({minutes,status:"idle",remainingMs:minutes*60000,endAt:0,sessionDate:""});
+const SHORTCUT_NAME="Evolution Focus Timer";
+const newTimer=(minutes=25)=>({minutes,status:"idle",remainingMs:minutes*60000,endAt:0,sessionDate:"",nativeRequested:false});
 let timer=data.focusTimer;
 if(!timer||!TIMER_PRESETS.includes(timer.minutes)||!["idle","running","paused","complete"].includes(timer.status)||!Number.isFinite(timer.remainingMs)||timer.remainingMs<0||timer.remainingMs>timer.minutes*60000||!Number.isFinite(timer.endAt)||(timer.status!=="idle"&&!validDate(timer.sessionDate))||(timer.status==="running"&&timer.endAt<=0))timer=newTimer();
 function saveTimer(){data.focusTimer=timer;save();}
 function currentRemaining(){
   return timer.status==="running"?Math.max(0,timer.endAt-Date.now()):Math.max(0,timer.remainingMs);
+}
+function timerText(){
+  const seconds=Math.ceil(currentRemaining()/1000);
+  return pad(Math.floor(seconds/60))+":"+pad(seconds%60);
 }
 function tickTimer(){
   if(timer.status==="running"&&currentRemaining()===0){
@@ -276,44 +283,103 @@ function tickTimer(){
   }
   refreshTimerUI();
 }
+function startOrResume(){
+  if(timer.status==="running")return;
+  if(timer.status!=="paused"){timer.remainingMs=timer.minutes*60000;timer.sessionDate=dateKey(localToday());timer.nativeRequested=false;}
+  timer.status="running";timer.endAt=Date.now()+timer.remainingMs;
+  saveTimer();refreshTimerUI();
+}
+function toggleTimer(){
+  tickTimer();
+  if(timer.status==="running"){
+    timer.remainingMs=currentRemaining();timer.status="paused";timer.endAt=0;saveTimer();refreshTimerUI();
+  }else startOrResume();
+}
+function runningStatus(){
+  return timer.status==="running"?"Focus session in progress":timer.status==="paused"?"Session paused":timer.status==="complete"?"Session completed":"Ready to focus";
+}
+function isAppleMobile(){
+  return /iPhone|iPad|iPod/i.test(navigator.userAgent||"")||((navigator.platform==="MacIntel")&&navigator.maxTouchPoints>1);
+}
+function nativeShortcutUrl(seconds){
+  return "shortcuts://run-shortcut?name="+encodeURIComponent(SHORTCUT_NAME)+"&input=text&text="+encodeURIComponent(String(seconds));
+}
+function openNativeTimer(){
+  if(!isAppleMobile())return;
+  tickTimer();
+  if(timer.nativeRequested && (timer.status==="running"||timer.status==="paused")){
+    if(!confirm("Another iPhone Clock timer may already be running. Stop it in Clock before opening a new timer. Continue?"))return;
+  }
+  startOrResume();
+  const seconds=Math.max(1,Math.ceil(currentRemaining()/1000));
+  timer.nativeRequested=true;saveTimer();refreshTimerUI();
+  // URL handoff is initiated directly by the user's tap. iOS may ask for confirmation.
+  location.href=nativeShortcutUrl(seconds);
+}
 function refreshTimerUI(){
+  const mini=byId("focus-mini");
+  if(mini)mini.textContent=timerText()+" · "+runningStatus();
   const display=byId("focus-display");if(!display)return;
-  const seconds=Math.ceil(currentRemaining()/1000);
-  display.textContent=pad(Math.floor(seconds/60))+":"+pad(seconds%60);
-  const state=byId("focus-status"),start=byId("focus-start"),reset=byId("focus-reset");
-  if(state)state.textContent=timer.status==="running"?"Session in progress":timer.status==="paused"?"Paused":timer.status==="complete"?"Session completed · "+fmt(fromKey(timer.sessionDate),{day:"numeric",month:"short"}):"Ready to focus";
-  if(start)start.textContent=timer.status==="running"?"Pause":timer.status==="paused"?"Resume":timer.status==="complete"?"Start again":"Start";
+  display.textContent=timerText();
+  const clock=byId("focus-clock");if(clock)clock.style.setProperty("--timer-angle",String(Math.min(360,Math.max(0,currentRemaining()/(timer.minutes*60000)*360)))+"deg");
+  const state=byId("focus-status"),start=byId("focus-start"),reset=byId("focus-reset"),native=byId("focus-native"),note=byId("focus-native-note");
+  if(state)state.textContent=runningStatus();
+  if(start)start.textContent=timer.status==="running"?"Pause":timer.status==="paused"?"Resume":timer.status==="complete"?"Start again":"Start focus";
   if(reset)reset.disabled=timer.status==="idle";
+  if(native){
+    native.textContent=timer.status==="running"?"Set iPhone Clock for remaining time":"Start with iPhone Clock";
+    native.disabled=!isAppleMobile();
+  }
+  if(note)note.textContent=!isAppleMobile()?"Open this app on your iPhone or iPad to use the Clock option.":timer.nativeRequested?"Clock handoff requested. Confirm it started in Clock; pause or cancel it separately.":"Set up the Shortcut once to get an iPhone Clock alert while Evolution is closed.";
+  const day=data.days[dateKey(localToday())];
+  const sessions=byId("focus-sessions-today"),minutes=byId("focus-minutes-today");
+  if(sessions)sessions.textContent=String(Number(day?.focusSessions)||0);
+  if(minutes)minutes.textContent=(Number(day?.focusMinutes)||0)+" min";
   document.querySelectorAll("[data-focus-minutes]").forEach(b=>{b.setAttribute("aria-pressed",String(Number(b.dataset.focusMinutes)===timer.minutes));b.disabled=timer.status==="running"||timer.status==="paused";});
 }
 function renderFocusTimer(){
-  const c=card("Focus timer");
+  const c=card();c.classList.add("focus-shell");
+  const header=el("div","focus-header");
+  header.append(el("h2","","Focus timer"));
+  c.append(header);
+  const clock=el("div","focus-clock");clock.id="focus-clock";
+  const ring=el("div","focus-ring");
+  const core=el("div","focus-core");
+  const display=el("div","focus-display");display.id="focus-display";
+  display.setAttribute("aria-label","Remaining focus time");
+  const status=el("p","focus-state");status.id="focus-status";
+  core.append(display,status);ring.append(core);clock.append(ring);c.append(clock);
   const presets=el("div","focus-presets");
   TIMER_PRESETS.forEach(minutes=>{
     const b=action(presets,minutes+" min",()=>{timer=newTimer(minutes);saveTimer();refreshTimerUI();});
     b.dataset.focusMinutes=String(minutes);
   });
   c.append(presets);
-  const display=el("div","focus-display");display.id="focus-display";
-  display.setAttribute("aria-label","Remaining focus time");
-  const status=el("p","muted focus-state");status.id="focus-status";
-  c.append(display,status);
   const actions=el("div","focus-actions");
-  const start=action(actions,"Start",()=>{
-    tickTimer();
-    if(timer.status==="running"){
-      timer.remainingMs=currentRemaining();timer.status="paused";timer.endAt=0;
-    }else{
-      if(timer.status!=="paused"){timer.remainingMs=timer.minutes*60000;timer.sessionDate=dateKey(localToday());}
-      timer.status="running";timer.endAt=Date.now()+timer.remainingMs;
-    }
-    saveTimer();refreshTimerUI();
-  },true);start.id="focus-start";
+  const start=action(actions,"Start focus",toggleTimer,true);start.id="focus-start";
   const reset=action(actions,"Reset",()=>{
+    if(timer.nativeRequested && (timer.status==="running"||timer.status==="paused")){
+      if(!confirm("Reset Evolution's timer? An iPhone Clock timer will continue until you stop it separately."))return;
+    }
     timer=newTimer(timer.minutes);saveTimer();refreshTimerUI();
   });reset.id="focus-reset";
-  c.append(actions,el("p","evo-hint","Completed sessions count toward your weekly review. A closed app may not alert you when the timer ends; reopen it to update."));
+  c.append(actions);
+  const stats=el("div","focus-stats");
+  const stat=(id,label)=>{const b=el("div","focus-stat"),v=el("strong");v.id=id;b.append(v,el("span","",label));stats.append(b);};
+  stat("focus-sessions-today","Sessions today");stat("focus-minutes-today","Focus time today");c.append(stats);
+  const iphone=card("iPhone Clock alert");
+  const native=action(iphone,"Start with iPhone Clock",openNativeTimer,true);native.id="focus-native";native.classList.add("focus-native-btn");
+  const note=el("p","evo-hint");note.id="focus-native-note";iphone.append(note);
+  const help=el("details","focus-setup"),helpTitle=el("summary","","Set up iPhone Clock (one time)");
+  const steps=el("ol");
+  ["Open the Shortcuts app on your iPhone and tap + to create a shortcut.","Add the Clock action Start Timer.","Tap or hold its duration number and choose Shortcut Input.","Set the duration unit to seconds.","Rename the shortcut exactly Evolution Focus Timer, then tap Done.","Return here and tap Start with iPhone Clock. Allow the handoff if iOS asks."].forEach(s=>steps.append(el("li","",s)));
+  help.append(helpTitle,steps,el("p","evo-hint","The native Clock and Evolution timers run separately. Evolution cannot detect, pause or cancel the Clock timer. Use Clock itself for its controls."));
+  iphone.append(help);iphone.append(el("p","evo-hint","If you use only the app timer, reopen Evolution to see completion; a closed web app may not send an alert."));
   tickTimer();
+}
+function renderTimerPreview(){
+  const c=card("Focus timer"),mini=el("p","muted");mini.id="focus-mini";c.append(mini);
+  const b=action(c,"Open focus timer",()=>show("focus"),true);b.style.marginTop="10px";tickTimer();
 }
 
 function renderDay() {
@@ -382,13 +448,13 @@ function renderDay() {
     link.value=t.goal;link.addEventListener("change",()=>{t.goal=link.value;save();renderSuggestions();});
     line.append(checkbox,input);row.append(line,link);c.append(row);
   });
-  if(dateKey(selected)===dateKey(localToday()))renderFocusTimer();
+  if(dateKey(selected)===dateKey(localToday()))renderTimerPreview();
   review("Evening check-in (optional)","What went well, or what got in the way?",d,"day-review");
   const next=el("p","evo-hint","When you're ready, use the Calendar tab to mark your challenge day complete.");
   content.append(next);
   refresh();
 }
 const initialTab=new URLSearchParams(location.search||"").get("tab");
-show(["today","week","month","calendar"].includes(initialTab)?initialTab:"calendar");
+show(["today","week","month","calendar","focus"].includes(initialTab)?initialTab:"calendar");
 tickTimer();setInterval(tickTimer,1000);
 })();
